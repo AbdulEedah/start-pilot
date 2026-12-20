@@ -1,0 +1,18 @@
+Hi {{ mentor_name }},
+
+You have received a new mentorship inquiry on StartPilot from founder {{ founder_name }}:
+
+"{{ message_content }}"
+
+Founder Venture Context:
+• Founder: {{ founder_name }}
+• Startup: {{ startup_name|default:"Startup Project" }}
+• Sector Focus: {{ sector|default:"General" }}
+
+You can view the full discussion and reply directly to {{ founder_name }} inside your StartPilot workspace:
+{{ mentorship_url }}
+
+Best regards,
+The StartPilot Advisory Team
+{{ frontend_url }}
+

@@ -20,6 +20,8 @@ NOTIFICATION_CATEGORY_CHOICES = [
     ("password_reset", "Password Reset"),
     ("report_ready", "Report Ready"),
     ("roadmap_ready", "Roadmap Ready"),
+    ("mentorship_message", "Mentorship Message"),
+    ("mentorship_request", "Mentorship Request"),
 ]
 
 

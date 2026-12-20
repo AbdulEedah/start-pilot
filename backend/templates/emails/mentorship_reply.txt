@@ -1,0 +1,13 @@
+Hi {{ founder_name }},
+
+{{ mentor_name }}{% if mentor_title %} ({{ mentor_title }}){% endif %} has replied to your mentorship conversation on StartPilot:
+
+"{{ message_content }}"
+
+You can view the full discussion and continue the conversation in your StartPilot Mentorship Hub:
+{{ mentorship_url }}
+
+Best regards,
+The StartPilot Advisory Team
+{{ frontend_url }}
+

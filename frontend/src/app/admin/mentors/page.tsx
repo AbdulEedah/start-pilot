@@ -740,7 +740,7 @@ export default function AdminMentorsPage() {
                       <a
                         href={`tel:${mentor.phone}`}
                         className="p-2 rounded-xl border hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-                        title="Phone/WhatsApp"
+                        title="Direct Phone"
                       >
                         <Phone className="w-4 h-4" />
                       </a>
@@ -1031,7 +1031,7 @@ export default function AdminMentorsPage() {
 
                   <div className="space-y-1.5">
                     <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
-                      <Phone className="w-3.5 h-3.5 text-primary" /> Direct Phone / WhatsApp
+                      <Phone className="w-3.5 h-3.5 text-primary" /> Direct Phone Number (Internal)
                     </label>
                     <Input
                       placeholder="+1 (415) 555-0100"

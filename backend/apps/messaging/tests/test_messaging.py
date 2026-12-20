@@ -476,3 +476,52 @@ class TestPublicMentorDirectory:
         resp = client_for(founder).get("/api/v1/mentors/")
         flags = {m["name"]: m["can_message"] for m in resp.data["mentors"]}
         assert flags == {"Has Login": True, "No Login": False}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Notifications
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestMessageNotifications:
+    def test_founder_message_notifies_mentor_and_emails_once(self, founder, mentor, mailoutbox):
+        from apps.notifications.models import Notification
+
+        thread_id = open_thread(founder, mentor)
+        msgs = f"{THREADS}{thread_id}/messages/"
+
+        client_for(founder).post(msgs, {"content": "First question"}, format="json")
+        client_for(founder).post(msgs, {"content": "Second question"}, format="json")
+
+        # One in-app notification per message...
+        assert Notification.objects.filter(
+            user=mentor.user, category="mentorship_message"
+        ).count() == 2
+        # ...but only the first unread message triggers an email.
+        assert len(mailoutbox) == 1
+        assert mailoutbox[0].to == [mentor.user.email]
+        assert f"/mentor/messages?thread={thread_id}" in mailoutbox[0].body
+
+    def test_mentor_reply_notifies_founder(self, founder, mentor, mailoutbox):
+        from apps.notifications.models import Notification
+
+        thread_id = open_thread(founder, mentor)
+        msgs = f"{THREADS}{thread_id}/messages/"
+        client_for(mentor.user).post(msgs, {"content": "Happy to help"}, format="json")
+
+        assert Notification.objects.filter(user=founder, category="mentorship_message").count() == 1
+        assert len(mailoutbox) == 1
+        assert mailoutbox[0].to == [founder.email]
+        assert f"/dashboard/messages?thread={thread_id}" in mailoutbox[0].body
+
+    def test_notification_failure_does_not_block_message(self, founder, mentor, monkeypatch):
+        def boom(*args, **kwargs):
+            raise RuntimeError("mail down")
+
+        monkeypatch.setattr("apps.messaging.notifications.send_email", boom)
+        thread_id = open_thread(founder, mentor)
+        resp = client_for(founder).post(
+            f"{THREADS}{thread_id}/messages/", {"content": "Still delivered"}, format="json"
+        )
+        assert resp.status_code == status.HTTP_201_CREATED
+        assert DirectMessage.objects.filter(thread_id=thread_id).count() == 1

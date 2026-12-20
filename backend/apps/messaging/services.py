@@ -22,6 +22,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from apps.admin_panel.models import Mentor
 
 from .models import DirectMessage, MentorThread
+from .notifications import notify_new_message
 
 logger = logging.getLogger(__name__)
 
@@ -129,12 +130,14 @@ def send_message(thread: MentorThread, sender, content: str) -> DirectMessage:
     message = DirectMessage.objects.create(thread=thread, sender=sender, content=content)
 
     unread_field = "mentor_unread" if role == "founder" else "founder_unread"
+    first_unread = getattr(thread, unread_field) == 0
     MentorThread.objects.filter(pk=thread.pk).update(
         **{unread_field: F(unread_field) + 1},
         last_message_at=message.created_at,
         updated_at=timezone.now(),
     )
     thread.refresh_from_db()
+    notify_new_message(thread, role, message, email_first_unread=first_unread)
     return message
 
 
