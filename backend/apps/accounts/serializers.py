@@ -23,6 +23,7 @@ class UserSerializer(serializers.ModelSerializer):
 
     sector = serializers.SerializerMethodField()
     onboarding_completed = serializers.SerializerMethodField()
+    mentor_id = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -42,8 +43,16 @@ class UserSerializer(serializers.ModelSerializer):
             "tokens_used",
             "token_limit",
             "ai_access_blocked",
+            "mentor_id",
         ]
         read_only_fields = fields
+
+    def get_mentor_id(self, obj):
+        """Id of the linked Mentor profile for mentor accounts, else None."""
+        try:
+            return obj.mentor_profile.id
+        except Exception:
+            return None
 
     def get_sector(self, obj) -> str:
         try:

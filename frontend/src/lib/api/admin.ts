@@ -116,7 +116,18 @@ export interface AdminMentor {
   phone?: string;
   notes?: string;
   is_active: boolean;
+  has_account?: boolean;
+  account_email?: string;
+  account_active?: boolean;
   created_at?: string;
+}
+
+export interface MentorAccountState {
+  has_account: boolean;
+  account_email: string;
+  account_active: boolean;
+  /** Returned once, only when the server generated the password. */
+  temporary_password?: string;
 }
 
 export interface AdminMentorsResponse {
@@ -311,6 +322,19 @@ export const adminApi = {
     return apiClient.delete<{ detail: string }>(`/api/v1/admin/mentors/${id}/`);
   },
 
+  /** Create the mentor's login, or reset its password / re-enable it. */
+  provisionMentorAccount: (
+    id: string,
+    data?: { password?: string; email?: string },
+  ): Promise<MentorAccountState> => {
+    return apiClient.post<MentorAccountState>(`/api/v1/admin/mentors/${id}/account/`, data ?? {});
+  },
+
+  /** Disable the mentor's login (conversation history is kept). */
+  disableMentorAccount: (id: string): Promise<MentorAccountState> => {
+    return apiClient.delete<MentorAccountState>(`/api/v1/admin/mentors/${id}/account/`);
+  },
+
   getContent: (): Promise<AdminContentResponse> => {
     return apiClient.get<AdminContentResponse>("/api/v1/admin/content/");
   },
@@ -355,6 +379,8 @@ export interface PublicMentor {
   linkedin_url?: string;
   calendly_url?: string;
   phone?: string;
+  /** True when the mentor has a login and can be messaged inside the app. */
+  can_message?: boolean;
 }
 
 export interface PublicMentorsResponse {

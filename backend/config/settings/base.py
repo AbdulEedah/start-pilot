@@ -55,6 +55,7 @@ LOCAL_APPS = [
     "apps.chat",
     "apps.notifications",
     "apps.admin_panel",
+    "apps.messaging",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -170,6 +171,7 @@ REST_FRAMEWORK = {
         "anon": "100/hour",
         "user": "200/hour",
         "ai": "20/hour",
+        "messaging": "6000/hour",
     },
     "EXCEPTION_HANDLER": "apps.core.exceptions.custom_exception_handler",
 }

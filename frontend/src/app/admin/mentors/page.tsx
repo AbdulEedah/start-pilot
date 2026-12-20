@@ -27,7 +27,10 @@ import {
   ArrowLeft,
   ShieldCheck,
   Tag,
-  Info
+  Info,
+  KeyRound,
+  Copy,
+  LogIn
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -51,6 +54,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog"
 import { adminApi, type AdminMentor } from "@/lib/api"
+import { apiErrorMessage } from "@/lib/api/messaging"
 import { toast } from "sonner"
 
 function LinkedInIcon({ className = "w-4 h-4" }: { className?: string }) {
@@ -265,6 +269,74 @@ export default function AdminMentorsPage() {
       toast.success(`${mentor.name}'s status updated to ${newStatus}`)
     } catch (error: any) {
       toast.error(error.message || "Failed to update availability")
+    }
+  }
+
+  // Mentor login accounts (lets a mentor use the portal and reply to founders)
+  const [credentials, setCredentials] = useState<{
+    mentor: AdminMentor
+    email: string
+    password: string | null
+  } | null>(null)
+
+  const handleProvisionAccount = async (mentor: AdminMentor) => {
+    const resetting = Boolean(mentor.has_account)
+    if (
+      resetting &&
+      !confirm(`Reset the password for ${mentor.name}? Their current password will stop working.`)
+    ) {
+      return
+    }
+    try {
+      const state = await adminApi.provisionMentorAccount(mentor.id)
+      setMentors((prev) =>
+        prev.map((m) =>
+          m.id === mentor.id
+            ? {
+                ...m,
+                has_account: state.has_account,
+                account_email: state.account_email,
+                account_active: state.account_active,
+              }
+            : m,
+        ),
+      )
+      setCredentials({
+        mentor,
+        email: state.account_email,
+        password: state.temporary_password ?? null,
+      })
+      toast.success(resetting ? "Password reset." : `Login created for ${mentor.name}.`)
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Could not set up the mentor login."))
+    }
+  }
+
+  const handleDisableAccount = async (mentor: AdminMentor) => {
+    if (
+      !confirm(
+        `Disable ${mentor.name}'s login? They will no longer be able to sign in or reply. Conversation history is kept.`,
+      )
+    ) {
+      return
+    }
+    try {
+      const state = await adminApi.disableMentorAccount(mentor.id)
+      setMentors((prev) =>
+        prev.map((m) => (m.id === mentor.id ? { ...m, account_active: state.account_active } : m)),
+      )
+      toast.success(`${mentor.name}'s login was disabled.`)
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Could not disable the login."))
+    }
+  }
+
+  const copyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success(`${label} copied.`)
+    } catch {
+      toast.error("Could not copy. Select the text and copy it manually.")
     }
   }
 
@@ -506,6 +578,29 @@ export default function AdminMentorsPage() {
                         </DropdownMenuGroup>
 
                         <DropdownMenuSeparator />
+
+                        <DropdownMenuGroup>
+                          <DropdownMenuLabel className="text-[10px] text-muted-foreground uppercase">
+                            Portal Login
+                          </DropdownMenuLabel>
+                          <DropdownMenuItem
+                            onClick={() => handleProvisionAccount(mentor)}
+                            className="rounded-xl cursor-pointer"
+                          >
+                            <KeyRound className="w-3.5 h-3.5 mr-2 text-primary" />
+                            {mentor.has_account ? "Reset Password" : "Create Login"}
+                          </DropdownMenuItem>
+                          {mentor.has_account && mentor.account_active && (
+                            <DropdownMenuItem
+                              onClick={() => handleDisableAccount(mentor)}
+                              className="rounded-xl cursor-pointer text-amber-600"
+                            >
+                              <UserX className="w-3.5 h-3.5 mr-2" /> Disable Login
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuGroup>
+
+                        <DropdownMenuSeparator />
                         <DropdownMenuItem
                           onClick={() => handleDeleteMentor(mentor)}
                           className="rounded-xl cursor-pointer text-rose-600 hover:text-rose-700"
@@ -518,6 +613,17 @@ export default function AdminMentorsPage() {
 
                   {/* Badges: Sector, Rating, Status */}
                   <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider flex items-center gap-1 border ${
+                        mentor.has_account && mentor.account_active
+                          ? "bg-primary/10 text-primary border-primary/20"
+                          : "bg-muted text-muted-foreground border-border"
+                      }`}
+                      title={mentor.account_email || "This mentor cannot be messaged in-app until a login is created"}
+                    >
+                      <LogIn className="w-3 h-3" />
+                      {!mentor.has_account ? "No login" : mentor.account_active ? "Login active" : "Login disabled"}
+                    </span>
                     <span
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider flex items-center gap-1 ${
                         mentor.availability === "available"
@@ -1108,6 +1214,66 @@ export default function AdminMentorsPage() {
             <DialogFooter>
               <Button variant="outline" onClick={() => setStoryModalMentor(null)} className="rounded-2xl w-full">
                 Close
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      {/* One-time credentials for a newly created / reset mentor login */}
+      <Dialog open={Boolean(credentials)} onOpenChange={(open) => !open && setCredentials(null)}>
+        {credentials && (
+          <DialogContent className="max-w-md rounded-3xl">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-primary" /> Login for {credentials.mentor.name}
+              </DialogTitle>
+              <DialogDescription>
+                {credentials.password
+                  ? "Share these credentials with the mentor securely. The password is shown only once."
+                  : "The login already exists. The mentor signs in with the email below."}
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-3 text-sm">
+              <div className="rounded-2xl border bg-muted/40 p-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] uppercase font-bold text-muted-foreground">Email</p>
+                  <p className="font-mono truncate">{credentials.email}</p>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Copy email"
+                  onClick={() => copyText(credentials.email, "Email")}
+                >
+                  <Copy className="w-4 h-4" />
+                </Button>
+              </div>
+              {credentials.password && (
+                <div className="rounded-2xl border bg-muted/40 p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] uppercase font-bold text-muted-foreground">Temporary password</p>
+                    <p className="font-mono break-all">{credentials.password}</p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Copy password"
+                    onClick={() => copyText(credentials.password!, "Password")}
+                  >
+                    <Copy className="w-4 h-4" />
+                  </Button>
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground">
+                The mentor signs in on the normal login page and is taken to the Mentor Portal.
+              </p>
+            </div>
+
+            <DialogFooter>
+              <Button onClick={() => setCredentials(null)} className="rounded-2xl w-full">
+                Done
               </Button>
             </DialogFooter>
           </DialogContent>

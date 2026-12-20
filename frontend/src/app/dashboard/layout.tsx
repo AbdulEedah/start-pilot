@@ -18,13 +18,15 @@ import {
   X,
   Lock,
   RotateCcw,
-  ShieldCheck
+  ShieldCheck,
+  MessagesSquare
 } from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { useAuth } from "@/components/auth-provider"
 import { getSectorDetails } from "@/lib/sector-utils"
+import { useUnreadMessages } from "@/lib/use-unread-messages"
 import { Button } from "@/components/ui/button"
 import { motion, AnimatePresence } from "framer-motion"
 
@@ -38,6 +40,7 @@ export default function DashboardLayout({
   const activeSector = getSectorDetails(activeSectorId)
   const router = useRouter()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const unreadMessages = useUnreadMessages(isAuthenticated && user?.role !== "mentor")
 
   // Auto-close mobile menu when pathname changes
   useEffect(() => {
@@ -48,8 +51,11 @@ export default function DashboardLayout({
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
       router.replace("/login")
+    } else if (!isLoading && user?.role === "mentor") {
+      // Mentors have their own portal.
+      router.replace("/mentor")
     }
-  }, [isLoading, isAuthenticated, router])
+  }, [isLoading, isAuthenticated, user?.role, router])
 
   const handleLogout = async () => {
     await logout()
@@ -61,6 +67,7 @@ export default function DashboardLayout({
     { href: "/dashboard/chat", label: "AI Chat", icon: MessageSquare },
     { href: "/dashboard/roadmap", label: "Roadmap", icon: TrendingUp },
     { href: "/dashboard/mentors", label: "Mentor", icon: Users },
+    { href: "/dashboard/messages", label: "Messages", icon: MessagesSquare, count: unreadMessages },
     { href: "/dashboard/pitch", label: "Pitch", icon: Presentation },
     { href: "/dashboard/recommendations", label: "Recommendation", icon: Sparkles },
     { href: "/dashboard/tools", label: "AI Tool Hub", icon: Cpu, badge: "Soon" },
@@ -83,7 +90,7 @@ export default function DashboardLayout({
     )
   }
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated || user?.role === "mentor") {
     return null
   }
 
@@ -157,6 +164,11 @@ export default function DashboardLayout({
                 >
                   <item.icon className={`w-5 h-5 ${item.extra || ""}`} />
                   <span>{item.label}</span>
+                  {item.count ? (
+                    <span className="ml-auto min-w-5 h-5 px-1.5 rounded-full bg-primary text-primary-foreground text-[11px] font-bold flex items-center justify-center" aria-label={`${item.count} unread`}>
+                      {item.count > 99 ? "99+" : item.count}
+                    </span>
+                  ) : null}
                   {item.badge && (
                     <span className="ml-auto text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                       {item.badge}
@@ -208,6 +220,11 @@ export default function DashboardLayout({
             >
               <item.icon className={`w-4 h-4 ${item.extra || ""}`} />
               <span>{item.label}</span>
+              {item.count ? (
+                <span className="ml-auto min-w-5 h-5 px-1.5 rounded-full bg-primary text-primary-foreground text-[11px] font-bold flex items-center justify-center" aria-label={`${item.count} unread`}>
+                  {item.count > 99 ? "99+" : item.count}
+                </span>
+              ) : null}
               {item.badge && (
                 <span className="ml-auto text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
                   {item.badge}

@@ -14,7 +14,9 @@ export interface User {
   avatar: string | null;
   is_email_verified: boolean;
   date_joined: string;
-  role?: "user" | "admin" | "super_admin";
+  role?: "user" | "mentor" | "admin" | "super_admin";
+  /** Id of the linked mentor profile (mentor accounts only). */
+  mentor_id?: number | null;
   is_staff?: boolean;
   is_superuser?: boolean;
   sector?: string;

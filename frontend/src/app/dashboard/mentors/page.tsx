@@ -45,9 +45,13 @@ import { useAuth } from "@/components/auth-provider"
 import { getSectorDetails } from "@/lib/sector-utils"
 import { publicMentorsApi, type PublicMentor } from "@/lib/api"
 import { toast } from "sonner"
+import { useRouter } from "next/navigation"
+import { apiErrorMessage, messagingApi } from "@/lib/api/messaging"
 
 export default function MentorsPage() {
   const { sector: activeSectorId, user } = useAuth()
+  const router = useRouter()
+  const [startingChatId, setStartingChatId] = useState<string | null>(null)
   const activeSector = getSectorDetails(activeSectorId)
 
   const [mentors, setMentors] = useState<PublicMentor[]>([])
@@ -61,6 +65,29 @@ export default function MentorsPage() {
   const [question, setQuestion] = useState("")
   const [advice, setAdvice] = useState("")
   const [isAsking, setIsAsking] = useState(false)
+
+  /**
+   * Open the in-app conversation with a mentor (optionally sending a first
+   * message). Mentors without a login fall back to WhatsApp.
+   */
+  const openChat = async (mentor: PublicMentor, firstMessage?: string) => {
+    if (!mentor.can_message) {
+      openWhatsAppDM(mentor)
+      return
+    }
+    setStartingChatId(mentor.id)
+    try {
+      const thread = await messagingApi.startThread(Number(mentor.id))
+      if (firstMessage?.trim()) {
+        await messagingApi.sendMessage(thread.id, firstMessage.trim())
+      }
+      router.push(`/dashboard/messages?thread=${thread.id}`)
+    } catch (error) {
+      toast.error(apiErrorMessage(error, `Could not start a chat with ${mentor.name}.`))
+    } finally {
+      setStartingChatId(null)
+    }
+  }
 
   const openWhatsAppDM = (mentor: PublicMentor) => {
     const rawPhone = mentor.phone || "+14155550128"
@@ -104,6 +131,17 @@ export default function MentorsPage() {
   const askMentor = async (mentor: PublicMentor, qText: string) => {
     if (!qText.trim()) {
       toast.error("Please enter a question first")
+      return
+    }
+
+    // Real mentors answer for themselves: send the question as the first message.
+    if (mentor.can_message) {
+      setIsAsking(true)
+      try {
+        await openChat(mentor, qText)
+      } finally {
+        setIsAsking(false)
+      }
       return
     }
 
@@ -340,15 +378,31 @@ export default function MentorsPage() {
 
                 {/* Bottom Actions */}
                 <div className="flex flex-col sm:flex-row items-center gap-3 pt-3 border-t border-border/40">
-                  {/* WhatsApp Direct Message Button */}
-                  <Button
-                    size="sm"
-                    onClick={() => openWhatsAppDM(mentor)}
-                    className="w-full sm:flex-1 rounded-full font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20"
-                  >
-                    <WhatsAppIcon className="w-4 h-4 mr-2" />
-                    Message
-                  </Button>
+                  {/* In-app chat when the mentor has a login, WhatsApp otherwise */}
+                  {mentor.can_message ? (
+                    <Button
+                      size="sm"
+                      onClick={() => openChat(mentor)}
+                      disabled={startingChatId === mentor.id}
+                      className="w-full sm:flex-1 rounded-full font-bold shadow-md shadow-primary/20"
+                    >
+                      {startingChatId === mentor.id ? (
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      ) : (
+                        <MessageCircle className="w-4 h-4 mr-2" />
+                      )}
+                      Chat
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      onClick={() => openWhatsAppDM(mentor)}
+                      className="w-full sm:flex-1 rounded-full font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-600/20"
+                    >
+                      <WhatsAppIcon className="w-4 h-4 mr-2" />
+                      Message
+                    </Button>
+                  )}
 
                   {/* Ask Question / Contact Dialog */}
                   <Dialog>
@@ -385,25 +439,49 @@ export default function MentorsPage() {
                       </DialogHeader>
                       
                       <div className="space-y-5 pt-3">
-                        {/* Direct WhatsApp Callout */}
-                        <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex flex-col sm:flex-row items-center justify-between gap-3">
-                          <div>
-                            <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                              Instant Founder-Mentor Chat
-                            </p>
-                            <p className="text-[11px] text-muted-foreground">
-                              Opens WhatsApp DM directly with your Start Pilot founder introduction pre-filled.
-                            </p>
+                        {/* Chat callout: in-app when available, WhatsApp otherwise */}
+                        {mentor.can_message ? (
+                          <div className="p-4 rounded-2xl bg-primary/10 border border-primary/20 flex flex-col sm:flex-row items-center justify-between gap-3">
+                            <div>
+                              <p className="text-xs font-bold text-primary">Chat inside Start Pilot</p>
+                              <p className="text-[11px] text-muted-foreground">
+                                Private conversation with {mentor.name}. Replies appear here and in your Messages tab.
+                              </p>
+                            </div>
+                            <Button
+                              size="sm"
+                              onClick={() => openChat(mentor)}
+                              disabled={startingChatId === mentor.id}
+                              className="rounded-full font-bold shrink-0 shadow-sm"
+                            >
+                              {startingChatId === mentor.id ? (
+                                <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                              ) : (
+                                <MessageCircle className="w-3.5 h-3.5 mr-1.5" />
+                              )}
+                              Open chat
+                            </Button>
                           </div>
-                          <Button
-                            size="sm"
-                            onClick={() => openWhatsAppDM(mentor)}
-                            className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-full font-bold shrink-0 shadow-sm"
-                          >
-                            <WhatsAppIcon className="w-3.5 h-3.5 mr-1.5" />
-                            Message on WhatsApp
-                          </Button>
-                        </div>
+                        ) : (
+                          <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex flex-col sm:flex-row items-center justify-between gap-3">
+                            <div>
+                              <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                                Instant Founder-Mentor Chat
+                              </p>
+                              <p className="text-[11px] text-muted-foreground">
+                                Opens WhatsApp DM directly with your Start Pilot founder introduction pre-filled.
+                              </p>
+                            </div>
+                            <Button
+                              size="sm"
+                              onClick={() => openWhatsAppDM(mentor)}
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-full font-bold shrink-0 shadow-sm"
+                            >
+                              <WhatsAppIcon className="w-3.5 h-3.5 mr-1.5" />
+                              Message on WhatsApp
+                            </Button>
+                          </div>
+                        )}
 
                         {/* Direct Contact Channels */}
                         <div className="p-4 rounded-2xl bg-primary/5 border border-primary/20 space-y-3">
@@ -465,12 +543,12 @@ export default function MentorsPage() {
                           {isAsking ? (
                             <>
                               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                              Synthesizing Advice...
+                              {mentor.can_message ? "Sending..." : "Synthesizing Advice..."}
                             </>
                           ) : (
                             <>
                               <Send className="mr-2 h-4 w-4" />
-                              Get Advisor Perspective
+                              {mentor.can_message ? "Send to mentor" : "Get Advisor Perspective"}
                             </>
                           )}
                         </Button>

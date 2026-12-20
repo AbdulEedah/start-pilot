@@ -6,9 +6,12 @@ Implements a strict 3-role hierarchy: User, Admin, Super Admin.
 No payment or billing logic is involved.
 """
 import logging
+import secrets
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import connection
 from django.db.models import Avg, Count, Q, Sum
 from django.utils import timezone
@@ -345,7 +348,7 @@ class AdminUsersView(APIView):
         elif status_filter == "staff":
             queryset = queryset.filter(Q(is_staff=True) | Q(role__in=["admin", "super_admin"]))
 
-        if role_filter in ["user", "admin", "super_admin"]:
+        if role_filter in ["user", "mentor", "admin", "super_admin"]:
             queryset = queryset.filter(role=role_filter)
 
         validation_scores = {
@@ -682,7 +685,7 @@ class AdminMentorsView(APIView):
         sector_filter = request.query_params.get("sector", "").strip()
         availability_filter = request.query_params.get("availability", "").strip()
 
-        queryset = Mentor.objects.all().order_by("-created_at")
+        queryset = Mentor.objects.select_related("user").order_by("-created_at")
 
         if search_query:
             queryset = queryset.filter(
@@ -719,6 +722,9 @@ class AdminMentorsView(APIView):
                 "phone": m.phone,
                 "notes": m.notes,
                 "is_active": m.is_active,
+                "has_account": m.user_id is not None,
+                "account_email": m.user.email if m.user_id else "",
+                "account_active": bool(m.user_id and m.user.is_active),
                 "created_at": m.created_at.strftime("%Y-%m-%d"),
             }
             for m in queryset
@@ -819,6 +825,9 @@ class AdminMentorDetailView(APIView):
             "phone": mentor.phone,
             "notes": mentor.notes,
             "is_active": mentor.is_active,
+            "has_account": mentor.user_id is not None,
+            "account_email": mentor.user.email if mentor.user_id else "",
+            "account_active": bool(mentor.user_id and mentor.user.is_active),
         })
 
     def patch(self, request, pk):
@@ -859,8 +868,105 @@ class AdminMentorDetailView(APIView):
         if not mentor:
             return Response({"detail": "Mentor not found."}, status=status.HTTP_404_NOT_FOUND)
 
+        if mentor.user_id:
+            # Removing the mentor must also lock their login.
+            mentor.user.is_active = False
+            mentor.user.save(update_fields=["is_active"])
         mentor.delete()
         return Response({"detail": "Mentor successfully removed."}, status=status.HTTP_200_OK)
+
+
+class AdminMentorAccountView(APIView):
+    """
+    GET    /api/v1/admin/mentors/<pk>/account/  - Login account status.
+    POST   /api/v1/admin/mentors/<pk>/account/  - Create the mentor's login, or
+                                                  reset its password / re-enable it.
+    DELETE /api/v1/admin/mentors/<pk>/account/  - Disable the login (history is kept).
+
+    Body (POST, all optional): {"password": str, "email": str}. When no password
+    is supplied a random one is generated and returned once as
+    ``temporary_password``; it cannot be retrieved again.
+    """
+    permission_classes = [IsAdminOrSuperAdmin]
+
+    @staticmethod
+    def _state(mentor, temporary_password=None):
+        data = {
+            "has_account": mentor.user_id is not None,
+            "account_email": mentor.user.email if mentor.user_id else "",
+            "account_active": bool(mentor.user_id and mentor.user.is_active),
+        }
+        if temporary_password:
+            data["temporary_password"] = temporary_password
+        return data
+
+    def _get_mentor(self, pk):
+        try:
+            return Mentor.objects.select_related("user").get(pk=pk)
+        except Mentor.DoesNotExist:
+            return None
+
+    def get(self, request, pk):
+        mentor = self._get_mentor(pk)
+        if not mentor:
+            return Response({"detail": "Mentor not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(self._state(mentor))
+
+    def post(self, request, pk):
+        mentor = self._get_mentor(pk)
+        if not mentor:
+            return Response({"detail": "Mentor not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        password = str(request.data.get("password") or "")
+        generated = False
+        if password:
+            try:
+                validate_password(password)
+            except DjangoValidationError as exc:
+                return Response({"password": list(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            password = secrets.token_urlsafe(9)
+            generated = True
+
+        if mentor.user_id:
+            user = mentor.user
+            user.set_password(password)
+            user.is_active = True
+            user.role = User.ROLE_MENTOR
+            user.save()
+        else:
+            email = str(request.data.get("email") or mentor.contact_email).strip().lower()
+            if not email:
+                return Response({"detail": "A login email is required."}, status=status.HTTP_400_BAD_REQUEST)
+            if User.objects.filter(email__iexact=email).exists():
+                return Response(
+                    {"detail": "An account with this email already exists. Provide a different login email."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user = User.objects.create_user(
+                email=email,
+                password=password,
+                full_name=mentor.name,
+                role=User.ROLE_MENTOR,
+                is_email_verified=True,
+            )
+            mentor.user = user
+            mentor.save(update_fields=["user", "updated_at"])
+
+        return Response(
+            self._state(mentor, password if generated else None),
+            status=status.HTTP_200_OK,
+        )
+
+    def delete(self, request, pk):
+        mentor = self._get_mentor(pk)
+        if not mentor:
+            return Response({"detail": "Mentor not found."}, status=status.HTTP_404_NOT_FOUND)
+        if not mentor.user_id:
+            return Response({"detail": "This mentor has no login account."}, status=status.HTTP_400_BAD_REQUEST)
+        mentor.user.is_active = False
+        mentor.user.save(update_fields=["is_active"])
+        return Response(self._state(mentor))
 
 
 class PublicMentorsView(APIView):
@@ -884,7 +990,7 @@ class PublicMentorsView(APIView):
         filter_type = request.query_params.get("filter_type", "all").strip().lower()
         search = request.query_params.get("search", "").strip()
 
-        queryset = Mentor.objects.filter(is_active=True).order_by("-rating")
+        queryset = Mentor.objects.filter(is_active=True).select_related("user").order_by("-rating")
 
         user_sector = None
         if hasattr(user, "startup_profile") and user.startup_profile and user.startup_profile.sector:
@@ -948,6 +1054,7 @@ class PublicMentorsView(APIView):
                 "linkedin_url": m.linkedin_url,
                 "calendly_url": m.calendly_url,
                 "phone": m.phone,
+                "can_message": bool(m.user_id and m.user.is_active),
             }
             for m in queryset
         ]

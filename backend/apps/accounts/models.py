@@ -110,9 +110,11 @@ class User(AbstractUser):
     ROLE_USER = "user"
     ROLE_ADMIN = "admin"
     ROLE_SUPER_ADMIN = "super_admin"
+    ROLE_MENTOR = "mentor"
 
     ROLE_CHOICES = [
         (ROLE_USER, "User"),
+        (ROLE_MENTOR, "Mentor"),
         (ROLE_ADMIN, "Admin"),
         (ROLE_SUPER_ADMIN, "Super Admin"),
     ]
@@ -128,7 +130,7 @@ class User(AbstractUser):
         default=ROLE_USER,
         db_index=True,
         verbose_name="user role",
-        help_text="Role determining platform permissions: user, admin, or super_admin.",
+        help_text="Role determining platform permissions: user, mentor, admin, or super_admin.",
     )
 
     # ── AI Token Usage Control ────────────────────────────────────────────────
@@ -169,11 +171,19 @@ class User(AbstractUser):
             self.role = self.ROLE_ADMIN
             self.is_staff = True
             self.is_superuser = False
+        elif self.role == self.ROLE_MENTOR:
+            # Mentors are platform advisors with their own portal; never staff.
+            self.is_staff = False
+            self.is_superuser = False
         else:
             self.role = self.ROLE_USER
             self.is_staff = False
             self.is_superuser = False
         super().save(*args, **kwargs)
+
+    @property
+    def is_mentor(self) -> bool:
+        return self.role == self.ROLE_MENTOR
 
     @property
     def is_admin_or_super(self) -> bool:

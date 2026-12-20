@@ -21,6 +21,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useAuth } from "@/components/auth-provider"
+import { homePathFor } from "@/lib/home-path"
 
 const loginSchema = z.object({
   identifier: z.string().min(1, "Email or Phone Number is required"),
@@ -48,11 +49,11 @@ export function LoginForm() {
     setIsLoading(true)
 
     try {
-      await login(values.identifier, values.password)
+      const signedInUser = await login(values.identifier, values.password)
       toast.success("Welcome back!", {
         description: `Logged in as ${values.identifier}`,
       })
-      router.push("/dashboard")
+      router.push(homePathFor(signedInUser))
     } catch (error: any) {
       toast.error("Login failed", {
         description: error?.message || "Invalid email or password.",

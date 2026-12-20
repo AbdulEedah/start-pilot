@@ -104,6 +104,17 @@ class Mentor(BaseModel):
     notes = models.TextField(blank=True, default="", verbose_name="internal admin notes")
     is_active = models.BooleanField(default=True, db_index=True, verbose_name="active status")
 
+    # Login account that lets this mentor use the in-app mentor portal and
+    # reply to founders. Null until an administrator provisions it.
+    user = models.OneToOneField(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="mentor_profile",
+        verbose_name="login account",
+    )
+
     class Meta:
         db_table = "mentors"
         verbose_name = "mentor"

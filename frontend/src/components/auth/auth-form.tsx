@@ -7,17 +7,18 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { LoginForm } from "@/components/auth/login-form"
 import { RegisterForm } from "@/components/auth/register-form"
 import { useAuth } from "@/components/auth-provider"
+import { homePathFor } from "@/lib/home-path"
 
 export function AuthForm({ initialTab = "login" }: { initialTab?: "login" | "register" }) {
   const [activeTab, setActiveTab] = useState<"login" | "register">(initialTab)
-  const { isAuthenticated, isLoading } = useAuth()
+  const { isAuthenticated, isLoading, user } = useAuth()
   const router = useRouter()
 
   useEffect(() => {
     if (!isLoading && isAuthenticated) {
-      router.replace("/dashboard")
+      router.replace(homePathFor(user))
     }
-  }, [isLoading, isAuthenticated, router])
+  }, [isLoading, isAuthenticated, user, router])
 
   return (
     <div className="space-y-6">

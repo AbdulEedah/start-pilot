@@ -19,7 +19,8 @@ interface AuthContextType {
   isLoading: boolean;
   sector: string;
   changeSector: (newSector: string) => void;
-  login: (email: string, password: string) => Promise<boolean>;
+  /** Resolves with the signed-in user so callers can route by role. */
+  login: (email: string, password: string) => Promise<User>;
   register: (email: string, password: string, name: string, phone?: string, session_id?: string) => Promise<boolean>;
   logout: () => Promise<void>;
   updateUser: (updates: Partial<User>) => Promise<void>;
@@ -107,7 +108,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const login = useCallback(
-    async (email: string, password: string): Promise<boolean> => {
+    async (email: string, password: string): Promise<User> => {
       try {
         const response = await authApi.login({ email, password });
         apiClient.setTokens({
@@ -131,7 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
           } catch (_) {}
         }
-        return true;
+        return response.user;
       } catch (error: any) {
         const detail =
           error?.data?.detail ||
