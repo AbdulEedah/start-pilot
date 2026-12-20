@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { motion } from "framer-motion"
 import { 
   Users, 
@@ -17,6 +17,9 @@ import {
   Briefcase,
   Building,
   RefreshCw,
+  MessageSquare,
+  Clock,
+  ArrowRight,
   CheckCircle2,
   BookOpen
 } from "lucide-react"
@@ -45,13 +48,19 @@ import { useAuth } from "@/components/auth-provider"
 import { getSectorDetails } from "@/lib/sector-utils"
 import { publicMentorsApi, type PublicMentor } from "@/lib/api"
 import { toast } from "sonner"
-import { useRouter } from "next/navigation"
-import { apiErrorMessage, messagingApi } from "@/lib/api/messaging"
+import { messagingApi, type MentorThread } from "@/lib/api/messaging"
+import { MESSAGES_CHANGED_EVENT } from "@/lib/use-unread-messages"
+import { MentorChatDialog, type ChatMentor } from "@/components/messaging/mentor-chat-dialog"
 
 export default function MentorsPage() {
   const { sector: activeSectorId, user } = useAuth()
-  const router = useRouter()
-  const [startingChatId, setStartingChatId] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState<"directory" | "discussions">("directory")
+  const [askOpenId, setAskOpenId] = useState<string | null>(null)
+
+  // In-app chat modal + the founder's existing conversations
+  const [chat, setChat] = useState<{ mentor: ChatMentor; initialMessage?: string } | null>(null)
+  const [threads, setThreads] = useState<MentorThread[]>([])
+  const [loadingThreads, setLoadingThreads] = useState(true)
   const activeSector = getSectorDetails(activeSectorId)
 
   const [mentors, setMentors] = useState<PublicMentor[]>([])
@@ -66,27 +75,69 @@ export default function MentorsPage() {
   const [advice, setAdvice] = useState("")
   const [isAsking, setIsAsking] = useState(false)
 
+  const refreshThreads = useCallback(
+    () =>
+      messagingApi
+        .getThreads()
+        .then((res) => setThreads(res.threads))
+        .catch(() => {
+          // Non-blocking: the list simply keeps its last state.
+        })
+        .finally(() => setLoadingThreads(false)),
+    [],
+  )
+
+  useEffect(() => {
+    refreshThreads()
+    const tick = () => {
+      if (document.visibilityState === "visible") refreshThreads()
+    }
+    const timer = window.setInterval(tick, 15000)
+    window.addEventListener(MESSAGES_CHANGED_EVENT, tick)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener(MESSAGES_CHANGED_EVENT, tick)
+    }
+  }, [refreshThreads])
+
+  const totalUnread = threads.reduce((sum, t) => sum + t.unread, 0)
+
   /**
-   * Open the in-app conversation with a mentor (optionally sending a first
+   * Open the in-app chat modal with a mentor (optionally sending a first
    * message). Mentors without a login fall back to WhatsApp.
    */
-  const openChat = async (mentor: PublicMentor, firstMessage?: string) => {
+  const openChat = (mentor: PublicMentor, firstMessage?: string) => {
     if (!mentor.can_message) {
       openWhatsAppDM(mentor)
       return
     }
-    setStartingChatId(mentor.id)
-    try {
-      const thread = await messagingApi.startThread(Number(mentor.id))
-      if (firstMessage?.trim()) {
-        await messagingApi.sendMessage(thread.id, firstMessage.trim())
-      }
-      router.push(`/dashboard/messages?thread=${thread.id}`)
-    } catch (error) {
-      toast.error(apiErrorMessage(error, `Could not start a chat with ${mentor.name}.`))
-    } finally {
-      setStartingChatId(null)
-    }
+    setAskOpenId(null)
+    setChat({
+      mentor: {
+        id: Number(mentor.id),
+        name: mentor.name,
+        title: mentor.title,
+        company: mentor.company,
+        avatar: mentor.avatar || "",
+      },
+      initialMessage: firstMessage,
+    })
+  }
+
+  const openThread = (thread: MentorThread) =>
+    setChat({
+      mentor: {
+        id: thread.mentor.id,
+        name: thread.mentor.name,
+        title: thread.mentor.title,
+        company: thread.mentor.company,
+        avatar: thread.mentor.avatar,
+      },
+    })
+
+  const closeChat = () => {
+    setChat(null)
+    refreshThreads()
   }
 
   const openWhatsAppDM = (mentor: PublicMentor) => {
@@ -136,12 +187,7 @@ export default function MentorsPage() {
 
     // Real mentors answer for themselves: send the question as the first message.
     if (mentor.can_message) {
-      setIsAsking(true)
-      try {
-        await openChat(mentor, qText)
-      } finally {
-        setIsAsking(false)
-      }
+      openChat(mentor, qText)
       return
     }
 
@@ -226,6 +272,140 @@ export default function MentorsPage() {
         </div>
       </div>
 
+      {/* Explore advisors vs. your conversations */}
+      <div className="flex items-center gap-3 border-b border-border/60 pb-3" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "directory"}
+          onClick={() => setActiveTab("directory")}
+          className={`flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold transition-all ${
+            activeTab === "directory"
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "text-muted-foreground hover:text-foreground hover:bg-slate-100 dark:hover:bg-slate-800"
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>Explore Advisors ({mentors.length})</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "discussions"}
+          onClick={() => {
+            setActiveTab("discussions")
+            refreshThreads()
+          }}
+          className={`flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold transition-all ${
+            activeTab === "discussions"
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "text-muted-foreground hover:text-foreground hover:bg-slate-100 dark:hover:bg-slate-800"
+          }`}
+        >
+          <MessageSquare className="w-4 h-4" />
+          <span>My Discussions ({threads.length})</span>
+          {totalUnread > 0 && (
+            <Badge className="bg-red-500 text-white rounded-full text-[10px] px-1.5 py-0 h-4 min-w-[16px] flex items-center justify-center font-bold">
+              {totalUnread}
+            </Badge>
+          )}
+        </button>
+      </div>
+
+      {/* My Discussions */}
+      {activeTab === "discussions" && (
+        <div className="space-y-4">
+          {loadingThreads ? (
+            <div className="p-12 text-center rounded-3xl bg-card border border-border/60">
+              <Loader2 className="w-8 h-8 animate-spin mx-auto text-primary" />
+              <p className="text-sm text-muted-foreground mt-2">Loading your discussions...</p>
+            </div>
+          ) : threads.length === 0 ? (
+            <div className="p-12 text-center rounded-[32px] bg-card border border-border/60 space-y-4">
+              <div className="w-16 h-16 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto">
+                <MessageSquare className="w-8 h-8" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-xl font-bold font-heading">No discussions yet</h3>
+                <p className="text-sm text-muted-foreground max-w-md mx-auto">
+                  Browse the directory and start a conversation with a verified advisor.
+                </p>
+              </div>
+              <Button onClick={() => setActiveTab("directory")} className="rounded-full">
+                Browse Advisors
+              </Button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {threads.map((thread) => (
+                <button
+                  key={thread.id}
+                  type="button"
+                  onClick={() => openThread(thread)}
+                  className="text-left p-5 rounded-3xl bg-card border border-border/60 hover:border-primary/40 transition-all shadow-sm hover:shadow-md flex flex-col justify-between gap-4"
+                >
+                  <div className="flex items-start gap-4">
+                    <div className="w-14 h-14 rounded-2xl overflow-hidden border bg-slate-100 dark:bg-slate-800 shrink-0">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={
+                          thread.mentor.avatar ||
+                          `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(thread.mentor.name)}`
+                        }
+                        alt={thread.mentor.name}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="font-bold text-base truncate">{thread.mentor.name}</h4>
+                        {thread.unread > 0 && (
+                          <Badge className="bg-primary text-primary-foreground text-[10px] rounded-full px-2">
+                            {thread.unread} new
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-xs text-primary font-medium truncate">
+                        {thread.mentor.title}
+                        {thread.mentor.company ? ` • ${thread.mentor.company}` : ""}
+                      </p>
+                      <p className="text-xs text-muted-foreground mt-2 line-clamp-2">
+                        {thread.last_message ? (
+                          <>
+                            <strong className="text-foreground">
+                              {thread.last_message.sender_role === "founder" ? "You: " : `${thread.mentor.name}: `}
+                            </strong>
+                            {thread.last_message.content}
+                          </>
+                        ) : (
+                          "Conversation started. Send your first question."
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-2 border-t border-border/40 text-xs text-muted-foreground">
+                    <span className="flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5" />
+                      {new Date(thread.last_message_at ?? thread.created_at).toLocaleDateString(undefined, {
+                        month: "short",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                    <span className="text-primary font-bold flex items-center gap-1">
+                      Open Discussion <ArrowRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Directory */}
+      <div className={activeTab === "directory" ? "space-y-8" : "hidden"}>
       {/* Scoped Advisor Filter Tabs (Founder's Sector + Cross-Sector Advisors) */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -383,14 +563,9 @@ export default function MentorsPage() {
                     <Button
                       size="sm"
                       onClick={() => openChat(mentor)}
-                      disabled={startingChatId === mentor.id}
                       className="w-full sm:flex-1 rounded-full font-bold shadow-md shadow-primary/20"
                     >
-                      {startingChatId === mentor.id ? (
-                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      ) : (
-                        <MessageCircle className="w-4 h-4 mr-2" />
-                      )}
+                      <MessageCircle className="w-4 h-4 mr-2" />
                       Chat
                     </Button>
                   ) : (
@@ -405,7 +580,7 @@ export default function MentorsPage() {
                   )}
 
                   {/* Ask Question / Contact Dialog */}
-                  <Dialog>
+                  <Dialog open={askOpenId === mentor.id} onOpenChange={(open) => setAskOpenId(open ? mentor.id : null)}>
                     <DialogTrigger asChild>
                       <Button 
                         variant="outline" 
@@ -445,20 +620,15 @@ export default function MentorsPage() {
                             <div>
                               <p className="text-xs font-bold text-primary">Chat inside Start Pilot</p>
                               <p className="text-[11px] text-muted-foreground">
-                                Private conversation with {mentor.name}. Replies appear here and in your Messages tab.
+                                Private conversation with {mentor.name}. Replies appear here and under My Discussions.
                               </p>
                             </div>
                             <Button
                               size="sm"
                               onClick={() => openChat(mentor)}
-                              disabled={startingChatId === mentor.id}
                               className="rounded-full font-bold shrink-0 shadow-sm"
                             >
-                              {startingChatId === mentor.id ? (
-                                <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                              ) : (
-                                <MessageCircle className="w-3.5 h-3.5 mr-1.5" />
-                              )}
+                              <MessageCircle className="w-3.5 h-3.5 mr-1.5" />
                               Open chat
                             </Button>
                           </div>
@@ -602,6 +772,8 @@ export default function MentorsPage() {
         </div>
       )}
 
+      </div>
+
       {/* Featured Banner */}
       <div className="p-8 rounded-[40px] bg-primary text-primary-foreground relative overflow-hidden">
         <div className="absolute top-[-20%] right-[-10%] w-[40%] h-[140%] bg-white/10 rounded-full blur-[100px]" />
@@ -734,6 +906,14 @@ export default function MentorsPage() {
           </DialogContent>
         )}
       </Dialog>
+
+      <MentorChatDialog
+        mentor={chat?.mentor ?? null}
+        initialMessage={chat?.initialMessage}
+        viewerName={user?.full_name || "Founder"}
+        sectorName={activeSector.name}
+        onClose={closeChat}
+      />
     </div>
   )
 }

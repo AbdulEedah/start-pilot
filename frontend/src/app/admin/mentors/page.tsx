@@ -7,6 +7,7 @@ import {
   Search,
   Plus,
   Mail,
+  UserPlus,
   Calendar,
   Phone,
   Star,
@@ -54,6 +55,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog"
 import { adminApi, type AdminMentor } from "@/lib/api"
+import type { MentorAccountState } from "@/lib/api/admin"
 import { apiErrorMessage } from "@/lib/api/messaging"
 import { toast } from "sonner"
 
@@ -331,6 +333,55 @@ export default function AdminMentorsPage() {
     }
   }
 
+  // Assign a mentor profile to an email (links on sign-up)
+  const [assigning, setAssigning] = useState<AdminMentor | null>(null)
+  const [assignEmail, setAssignEmail] = useState("")
+  const [assignBusy, setAssignBusy] = useState(false)
+
+  const applyAccountState = (id: string, state: MentorAccountState) =>
+    setMentors((prev) =>
+      prev.map((m) =>
+        m.id === id
+          ? {
+              ...m,
+              has_account: state.has_account,
+              account_email: state.account_email,
+              account_active: state.account_active,
+              pending_email: state.pending_email ?? "",
+            }
+          : m,
+      ),
+    )
+
+  const handleAssignEmail = async () => {
+    if (!assigning) return
+    setAssignBusy(true)
+    try {
+      const state = await adminApi.assignMentorEmail(assigning.id, assignEmail.trim())
+      applyAccountState(assigning.id, state)
+      toast.success(
+        state.linked_now
+          ? `${state.account_email} is now ${assigning.name}. They can sign in to the Mentor Portal.`
+          : `${assignEmail.trim()} will become ${assigning.name} as soon as they sign up.`,
+      )
+      setAssigning(null)
+      setAssignEmail("")
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Could not assign this email."))
+    } finally {
+      setAssignBusy(false)
+    }
+  }
+
+  const handleCancelAssignment = async (mentor: AdminMentor) => {
+    try {
+      applyAccountState(mentor.id, await adminApi.cancelMentorEmail(mentor.id))
+      toast.success("Pending assignment cancelled.")
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Could not cancel the assignment."))
+    }
+  }
+
   const copyText = async (text: string, label: string) => {
     try {
       await navigator.clipboard.writeText(text)
@@ -590,6 +641,26 @@ export default function AdminMentorsPage() {
                             <KeyRound className="w-3.5 h-3.5 mr-2 text-primary" />
                             {mentor.has_account ? "Reset Password" : "Create Login"}
                           </DropdownMenuItem>
+                          {!mentor.has_account && (
+                            <DropdownMenuItem
+                              onClick={() => {
+                                setAssigning(mentor)
+                                setAssignEmail(mentor.pending_email || mentor.contact_email || "")
+                              }}
+                              className="rounded-xl cursor-pointer"
+                            >
+                              <UserPlus className="w-3.5 h-3.5 mr-2 text-primary" />
+                              {mentor.pending_email ? "Change Assigned Email" : "Assign to Email"}
+                            </DropdownMenuItem>
+                          )}
+                          {!mentor.has_account && mentor.pending_email && (
+                            <DropdownMenuItem
+                              onClick={() => handleCancelAssignment(mentor)}
+                              className="rounded-xl cursor-pointer text-amber-600"
+                            >
+                              <UserX className="w-3.5 h-3.5 mr-2" /> Cancel Assignment
+                            </DropdownMenuItem>
+                          )}
                           {mentor.has_account && mentor.account_active && (
                             <DropdownMenuItem
                               onClick={() => handleDisableAccount(mentor)}
@@ -619,10 +690,21 @@ export default function AdminMentorsPage() {
                           ? "bg-primary/10 text-primary border-primary/20"
                           : "bg-muted text-muted-foreground border-border"
                       }`}
-                      title={mentor.account_email || "This mentor cannot be messaged in-app until a login is created"}
+                      title={
+                        mentor.account_email ||
+                        (mentor.pending_email
+                          ? `Becomes this mentor when ${mentor.pending_email} signs up`
+                          : "This mentor cannot be messaged in-app until a login is created")
+                      }
                     >
                       <LogIn className="w-3 h-3" />
-                      {!mentor.has_account ? "No login" : mentor.account_active ? "Login active" : "Login disabled"}
+                      {!mentor.has_account
+                        ? mentor.pending_email
+                          ? "Invite pending"
+                          : "No login"
+                        : mentor.account_active
+                        ? "Login active"
+                        : "Login disabled"}
                     </span>
                     <span
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider flex items-center gap-1 ${
@@ -1216,6 +1298,63 @@ export default function AdminMentorsPage() {
                 Close
               </Button>
             </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      {/* Assign a mentor profile to an email address */}
+      <Dialog
+        open={Boolean(assigning)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setAssigning(null)
+            setAssignEmail("")
+          }
+        }}
+      >
+        {assigning && (
+          <DialogContent className="max-w-md rounded-3xl">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <UserPlus className="w-5 h-5 text-primary" /> Assign {assigning.name} to an email
+              </DialogTitle>
+              <DialogDescription>
+                Whoever signs up with this email is made this mentor automatically and lands in the
+                Mentor Portal. If an account with the email already exists, it becomes this mentor
+                right away.
+              </DialogDescription>
+            </DialogHeader>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                handleAssignEmail()
+              }}
+              className="space-y-3"
+            >
+              <Input
+                type="email"
+                required
+                autoFocus
+                value={assignEmail}
+                onChange={(e) => setAssignEmail(e.target.value)}
+                placeholder="mentor@example.com"
+                className="rounded-2xl"
+                aria-label="Mentor email"
+              />
+              <p className="text-xs text-muted-foreground">
+                Use an address only that mentor controls. Anyone who signs up with it first gets
+                access to this mentor profile and its conversations.
+              </p>
+              <DialogFooter>
+                <Button
+                  type="submit"
+                  disabled={assignBusy || !assignEmail.trim()}
+                  className="rounded-2xl w-full"
+                >
+                  {assignBusy ? "Assigning..." : "Assign email"}
+                </Button>
+              </DialogFooter>
+            </form>
           </DialogContent>
         )}
       </Dialog>

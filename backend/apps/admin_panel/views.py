@@ -26,6 +26,7 @@ from apps.chat.models import Conversation
 from apps.profiles.models import SECTOR_CHOICES, StartupProfile
 from apps.roadmaps.models import Roadmap
 from apps.validation.models import ValidationReport
+from .mentor_access import AssignmentError, assign_email
 from .models import Mentor, PlatformResource, SystemSetting
 
 logger = logging.getLogger(__name__)
@@ -725,6 +726,7 @@ class AdminMentorsView(APIView):
                 "has_account": m.user_id is not None,
                 "account_email": m.user.email if m.user_id else "",
                 "account_active": bool(m.user_id and m.user.is_active),
+                "pending_email": m.invited_email,
                 "created_at": m.created_at.strftime("%Y-%m-%d"),
             }
             for m in queryset
@@ -828,6 +830,7 @@ class AdminMentorDetailView(APIView):
             "has_account": mentor.user_id is not None,
             "account_email": mentor.user.email if mentor.user_id else "",
             "account_active": bool(mentor.user_id and mentor.user.is_active),
+            "pending_email": mentor.invited_email,
         })
 
     def patch(self, request, pk):
@@ -895,6 +898,7 @@ class AdminMentorAccountView(APIView):
             "has_account": mentor.user_id is not None,
             "account_email": mentor.user.email if mentor.user_id else "",
             "account_active": bool(mentor.user_id and mentor.user.is_active),
+            "pending_email": mentor.invited_email,
         }
         if temporary_password:
             data["temporary_password"] = temporary_password
@@ -951,7 +955,8 @@ class AdminMentorAccountView(APIView):
                 is_email_verified=True,
             )
             mentor.user = user
-            mentor.save(update_fields=["user", "updated_at"])
+            mentor.invited_email = ""
+            mentor.save(update_fields=["user", "invited_email", "updated_at"])
 
         return Response(
             self._state(mentor, password if generated else None),
@@ -967,6 +972,43 @@ class AdminMentorAccountView(APIView):
         mentor.user.is_active = False
         mentor.user.save(update_fields=["is_active"])
         return Response(self._state(mentor))
+
+
+class AdminMentorAssignEmailView(APIView):
+    """
+    POST   /api/v1/admin/mentors/<pk>/assign-email/  - Assign an email to this mentor.
+    DELETE /api/v1/admin/mentors/<pk>/assign-email/  - Cancel a pending assignment.
+
+    If an account with the email already exists it becomes the mentor's login
+    immediately. Otherwise the email is held, and whoever creates an account
+    with it is linked automatically and lands in the mentor portal.
+    """
+    permission_classes = [IsAdminOrSuperAdmin]
+
+    @staticmethod
+    def _get_mentor(pk):
+        return Mentor.objects.select_related("user").filter(pk=pk).first()
+
+    def post(self, request, pk):
+        mentor = self._get_mentor(pk)
+        if not mentor:
+            return Response({"detail": "Mentor not found."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            user, linked = assign_email(mentor, request.data.get("email"))
+        except AssignmentError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        mentor.refresh_from_db()
+        data = AdminMentorAccountView._state(mentor)
+        data["linked_now"] = linked
+        return Response(data, status=status.HTTP_200_OK)
+
+    def delete(self, request, pk):
+        mentor = self._get_mentor(pk)
+        if not mentor:
+            return Response({"detail": "Mentor not found."}, status=status.HTTP_404_NOT_FOUND)
+        mentor.invited_email = ""
+        mentor.save(update_fields=["invited_email", "updated_at"])
+        return Response(AdminMentorAccountView._state(mentor))
 
 
 class PublicMentorsView(APIView):

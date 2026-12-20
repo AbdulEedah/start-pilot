@@ -114,6 +114,14 @@ class Mentor(BaseModel):
         related_name="mentor_profile",
         verbose_name="login account",
     )
+    # Email an administrator has assigned to this profile. The first account
+    # created with it is linked to the profile automatically.
+    invited_email = models.EmailField(
+        blank=True,
+        default="",
+        verbose_name="assigned login email",
+        help_text="Whoever signs up with this email becomes this mentor automatically.",
+    )
 
     class Meta:
         db_table = "mentors"

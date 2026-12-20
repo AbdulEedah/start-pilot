@@ -51,6 +51,11 @@ def register_user(email: str, password: str, full_name: str, phone: str = "") ->
     user = User.objects.create_user(email=email, password=password, full_name=full_name, phone=phone)
     logger.info("New user registered: %s", mask_email(email))
 
+    # If an administrator assigned this email to a mentor profile, link it.
+    from apps.admin_panel.mentor_access import claim_mentor_profile
+
+    claim_mentor_profile(user)
+
     # Dispatch welcome email asynchronously after commit so it never blocks registration
     from apps.notifications.tasks import send_welcome_email_task
 
@@ -163,6 +168,10 @@ def _find_or_create_google_user(
         is_email_verified=True,  # Email is verified by Google
     )
     logger.info("New user created via Google OAuth: %s", mask_email(email))
+
+    from apps.admin_panel.mentor_access import claim_mentor_profile
+
+    claim_mentor_profile(user)
 
     from apps.notifications.tasks import send_welcome_email_task
 

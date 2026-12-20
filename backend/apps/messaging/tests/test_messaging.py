@@ -525,3 +525,108 @@ class TestMessageNotifications:
         )
         assert resp.status_code == status.HTTP_201_CREATED
         assert DirectMessage.objects.filter(thread_id=thread_id).count() == 1
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Assigning a mentor profile to an email
+# ─────────────────────────────────────────────────────────────────────────────
+
+ASSIGN = "/api/v1/admin/mentors/{}/assign-email/"
+REGISTER = "/api/v1/auth/register/"
+
+
+def register_payload(email):
+    return {
+        "email": email,
+        "full_name": "New Person",
+        "password": "Str0ngPass!word",
+        "password_confirm": "Str0ngPass!word",
+    }
+
+
+class TestAssignMentorEmail:
+    def test_signup_with_assigned_email_becomes_mentor(self, admin_user):
+        mentor = make_mentor(with_account=False)
+        resp = client_for(admin_user).post(
+            ASSIGN.format(mentor.id), {"email": "Ada.New@Example.com"}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        assert resp.data["pending_email"] == "ada.new@example.com"
+        assert resp.data["has_account"] is False
+        assert resp.data["linked_now"] is False
+
+        reg = APIClient().post(REGISTER, register_payload("ada.new@example.com"), format="json")
+        assert reg.status_code == status.HTTP_201_CREATED, reg.data
+        assert reg.data["user"]["role"] == "mentor"
+        assert reg.data["user"]["mentor_id"] == mentor.id
+
+        mentor.refresh_from_db()
+        assert mentor.user.email == "ada.new@example.com"
+        assert mentor.invited_email == ""
+        assert not mentor.user.is_staff and not mentor.user.is_superuser
+
+    def test_existing_account_is_linked_immediately(self, admin_user, founder):
+        mentor = make_mentor(with_account=False)
+        resp = client_for(admin_user).post(
+            ASSIGN.format(mentor.id), {"email": founder.email}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        assert resp.data["linked_now"] is True
+        assert resp.data["has_account"] is True
+        founder.refresh_from_db()
+        assert founder.role == "mentor"
+        mentor.refresh_from_db()
+        assert mentor.user_id == founder.id
+
+    def test_unrelated_signup_is_not_promoted(self, admin_user):
+        mentor = make_mentor(with_account=False)
+        client_for(admin_user).post(ASSIGN.format(mentor.id), {"email": "ada@x.io"}, format="json")
+        reg = APIClient().post(REGISTER, register_payload("someone.else@x.io"), format="json")
+        assert reg.data["user"]["role"] == "user"
+        mentor.refresh_from_db()
+        assert mentor.user_id is None and mentor.invited_email == "ada@x.io"
+
+    def test_admins_cannot_be_assigned(self, admin_user):
+        mentor = make_mentor(with_account=False)
+        resp = client_for(admin_user).post(
+            ASSIGN.format(mentor.id), {"email": admin_user.email}, format="json"
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        admin_user.refresh_from_db()
+        assert admin_user.is_superuser and admin_user.role != "mentor"
+
+    def test_email_cannot_be_assigned_to_two_mentors(self, admin_user):
+        a = make_mentor("Ada Mentor", with_account=False)
+        b = make_mentor("Bola Mentor", with_account=False)
+        admin = client_for(admin_user)
+        assert admin.post(ASSIGN.format(a.id), {"email": "dup@x.io"}, format="json").status_code == 200
+        resp = admin.post(ASSIGN.format(b.id), {"email": "DUP@x.io"}, format="json")
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_cancel_pending_assignment(self, admin_user):
+        mentor = make_mentor(with_account=False)
+        admin = client_for(admin_user)
+        admin.post(ASSIGN.format(mentor.id), {"email": "gone@x.io"}, format="json")
+        resp = admin.delete(ASSIGN.format(mentor.id))
+        assert resp.status_code == 200 and resp.data["pending_email"] == ""
+        reg = APIClient().post(REGISTER, register_payload("gone@x.io"), format="json")
+        assert reg.data["user"]["role"] == "user"
+
+    def test_mentor_with_login_rejects_assignment(self, admin_user, mentor):
+        resp = client_for(admin_user).post(
+            ASSIGN.format(mentor.id), {"email": "new@x.io"}, format="json"
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_only_admins_can_assign(self, founder):
+        mentor = make_mentor(with_account=False)
+        resp = client_for(founder).post(ASSIGN.format(mentor.id), {"email": "x@x.io"}, format="json")
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_pending_email_shown_in_admin_list(self, admin_user):
+        mentor = make_mentor(with_account=False)
+        admin = client_for(admin_user)
+        admin.post(ASSIGN.format(mentor.id), {"email": "wait@x.io"}, format="json")
+        listing = admin.get("/api/v1/admin/mentors/")
+        row = next(m for m in listing.data["mentors"] if m["id"] == str(mentor.id))
+        assert row["pending_email"] == "wait@x.io"

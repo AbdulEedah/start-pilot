@@ -119,6 +119,8 @@ export interface AdminMentor {
   has_account?: boolean;
   account_email?: string;
   account_active?: boolean;
+  /** Email assigned by an admin; whoever signs up with it becomes this mentor. */
+  pending_email?: string;
   created_at?: string;
 }
 
@@ -126,6 +128,9 @@ export interface MentorAccountState {
   has_account: boolean;
   account_email: string;
   account_active: boolean;
+  pending_email?: string;
+  /** True when an existing account was linked straight away. */
+  linked_now?: boolean;
   /** Returned once, only when the server generated the password. */
   temporary_password?: string;
 }
@@ -328,6 +333,19 @@ export const adminApi = {
     data?: { password?: string; email?: string },
   ): Promise<MentorAccountState> => {
     return apiClient.post<MentorAccountState>(`/api/v1/admin/mentors/${id}/account/`, data ?? {});
+  },
+
+  /**
+   * Assign a mentor profile to an email. An existing account is linked now;
+   * otherwise the first sign-up with that email becomes the mentor.
+   */
+  assignMentorEmail: (id: string, email: string): Promise<MentorAccountState> => {
+    return apiClient.post<MentorAccountState>(`/api/v1/admin/mentors/${id}/assign-email/`, { email });
+  },
+
+  /** Cancel a pending email assignment. */
+  cancelMentorEmail: (id: string): Promise<MentorAccountState> => {
+    return apiClient.delete<MentorAccountState>(`/api/v1/admin/mentors/${id}/assign-email/`);
   },
 
   /** Disable the mentor's login (conversation history is kept). */
