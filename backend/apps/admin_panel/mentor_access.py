@@ -30,7 +30,6 @@ def link_user_to_mentor(mentor: Mentor, user) -> None:
     mentor.invited_email = ""
     mentor.save(update_fields=["user", "invited_email", "updated_at"])
     user.role = User.ROLE_MENTOR
-    user.is_active = True
     user.save()  # User.save() enforces mentor flags (no staff/superuser)
 
 
@@ -63,6 +62,52 @@ def assign_email(mentor: Mentor, email: str):
 
     link_user_to_mentor(mentor, user)
     return user, True
+
+
+def _check_user_assignable(user) -> None:
+    if user.is_staff or user.is_superuser or user.role in (User.ROLE_ADMIN, User.ROLE_SUPER_ADMIN):
+        raise AssignmentError("Administrators cannot be made mentors.")
+    if Mentor.objects.filter(user=user).exists():
+        raise AssignmentError("This user is already a mentor. Remove the mentor role first.")
+
+
+def assign_user_to_mentor(user, mentor: Mentor | None = None) -> Mentor:
+    """
+    Make an existing ``user`` a mentor. With ``mentor`` they take over that
+    unlinked profile; with ``None`` a new profile is created from their details.
+    """
+    _check_user_assignable(user)
+    if mentor is not None:
+        if mentor.user_id:
+            raise AssignmentError("That mentor profile already has a login.")
+    else:
+        mentor = Mentor.objects.create(
+            name=user.full_name or user.email.split("@")[0],
+            title="Mentor",
+            company="",
+            sector="all",
+            bio="",
+            contact_email=user.email,
+            availability="available",
+        )
+    link_user_to_mentor(mentor, user)
+    return mentor
+
+
+def unlink_user_from_mentor(user) -> bool:
+    """
+    Remove the mentor role from ``user``. The profile stays in the directory
+    (without a login) and its conversation history is kept. Returns True if
+    the user was linked to a profile.
+    """
+    mentor = Mentor.objects.filter(user=user).first()
+    if mentor is not None:
+        mentor.user = None
+        mentor.save(update_fields=["user", "updated_at"])
+    if user.role == User.ROLE_MENTOR:
+        user.role = User.ROLE_USER
+        user.save()
+    return mentor is not None
 
 
 def claim_mentor_profile(user) -> Mentor | None:

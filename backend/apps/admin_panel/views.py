@@ -26,7 +26,12 @@ from apps.chat.models import Conversation
 from apps.profiles.models import SECTOR_CHOICES, StartupProfile
 from apps.roadmaps.models import Roadmap
 from apps.validation.models import ValidationReport
-from .mentor_access import AssignmentError, assign_email
+from .mentor_access import (
+    AssignmentError,
+    assign_email,
+    assign_user_to_mentor,
+    unlink_user_from_mentor,
+)
 from .models import Mentor, PlatformResource, SystemSetting
 
 logger = logging.getLogger(__name__)
@@ -335,7 +340,7 @@ class AdminUsersView(APIView):
         status_filter = request.query_params.get("status", "").strip().lower()
         role_filter = request.query_params.get("role", "").strip().lower()
 
-        queryset = User.objects.all().select_related("startup_profile").order_by("-date_joined")
+        queryset = User.objects.all().select_related("startup_profile", "mentor_profile").order_by("-date_joined")
 
         if search_query:
             queryset = queryset.filter(
@@ -370,8 +375,11 @@ class AdminUsersView(APIView):
             elif user.is_staff and user_role == "user":
                 user_role = "admin"
 
+            mentor_profile = getattr(user, "mentor_profile", None)
             user_list.append({
                 "id": str(user.id),
+                "mentor_id": str(mentor_profile.id) if mentor_profile else None,
+                "mentor_name": mentor_profile.name if mentor_profile else "",
                 "name": user.full_name or user.email.split("@")[0],
                 "email": user.email,
                 "role": user_role,
@@ -527,6 +535,9 @@ class AdminUserDetailView(APIView):
                     status=status.HTTP_403_FORBIDDEN,
                 )
 
+            if user.role == User.ROLE_MENTOR or new_role != user.role:
+                # Changing role through here ends any mentor link.
+                unlink_user_from_mentor(user)
             user.role = new_role
             if new_role == "super_admin":
                 user.is_staff = True
@@ -972,6 +983,63 @@ class AdminMentorAccountView(APIView):
         mentor.user.is_active = False
         mentor.user.save(update_fields=["is_active"])
         return Response(self._state(mentor))
+
+
+class AdminUserMentorView(APIView):
+    """
+    POST   /api/v1/admin/users/<pk>/mentor/  - Make this user a mentor.
+    DELETE /api/v1/admin/users/<pk>/mentor/  - Remove their mentor role.
+
+    POST body: {"mentor_id": <int>} to take over an existing mentor profile
+    that has no login, or {"create": true} to create a new profile from the
+    user's details. The user then lands in the Mentor Portal when they sign in.
+    """
+    permission_classes = [IsAdminOrSuperAdmin]
+
+    @staticmethod
+    def _payload(user):
+        profile = Mentor.objects.filter(user=user).first()
+        return {
+            "id": str(user.id),
+            "role": user.role,
+            "mentor_id": str(profile.id) if profile else None,
+            "mentor_name": profile.name if profile else "",
+        }
+
+    def post(self, request, pk):
+        user = User.objects.filter(pk=pk).first()
+        if not user:
+            return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        mentor = None
+        if request.data.get("mentor_id") not in (None, ""):
+            try:
+                mentor = Mentor.objects.filter(pk=int(request.data["mentor_id"])).first()
+            except (TypeError, ValueError):
+                mentor = None
+            if mentor is None:
+                return Response({"detail": "Mentor profile not found."}, status=status.HTTP_404_NOT_FOUND)
+        elif not request.data.get("create"):
+            return Response(
+                {"detail": "Choose a mentor profile or create a new one."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            assign_user_to_mentor(user, mentor)
+        except AssignmentError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        user.refresh_from_db()
+        return Response(self._payload(user), status=status.HTTP_200_OK)
+
+    def delete(self, request, pk):
+        user = User.objects.filter(pk=pk).first()
+        if not user:
+            return Response({"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND)
+        if not unlink_user_from_mentor(user) and user.role != User.ROLE_MENTOR:
+            return Response({"detail": "This user is not a mentor."}, status=status.HTTP_400_BAD_REQUEST)
+        user.refresh_from_db()
+        return Response(self._payload(user))
 
 
 class AdminMentorAssignEmailView(APIView):

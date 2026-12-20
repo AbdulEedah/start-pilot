@@ -630,3 +630,88 @@ class TestAssignMentorEmail:
         listing = admin.get("/api/v1/admin/mentors/")
         row = next(m for m in listing.data["mentors"] if m["id"] == str(mentor.id))
         assert row["pending_email"] == "wait@x.io"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Assigning a mentor role from User Management
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def user_mentor_url(user):
+    return f"/api/v1/admin/users/{user.id}/mentor/"
+
+
+class TestAdminUserMentor:
+    def test_user_takes_over_existing_profile(self, admin_user, founder):
+        profile = make_mentor("Ada Mentor", with_account=False)
+        resp = client_for(admin_user).post(
+            user_mentor_url(founder), {"mentor_id": profile.id}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["role"] == "mentor" and resp.data["mentor_id"] == str(profile.id)
+        founder.refresh_from_db()
+        profile.refresh_from_db()
+        assert founder.role == "mentor" and profile.user_id == founder.id
+
+        me = client_for(founder).get("/api/v1/mentor/overview/")
+        assert me.status_code == status.HTTP_200_OK
+
+    def test_create_new_profile_from_user(self, admin_user, founder):
+        resp = client_for(admin_user).post(user_mentor_url(founder), {"create": True}, format="json")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        profile = Mentor.objects.get(user=founder)
+        assert profile.name == "Fola Founder" and profile.contact_email == founder.email
+
+    def test_requires_a_choice(self, admin_user, founder):
+        resp = client_for(admin_user).post(user_mentor_url(founder), {}, format="json")
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_profile_with_login_cannot_be_taken(self, admin_user, founder, mentor):
+        resp = client_for(admin_user).post(
+            user_mentor_url(founder), {"mentor_id": mentor.id}, format="json"
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_admin_cannot_be_made_mentor(self, admin_user):
+        resp = client_for(admin_user).post(user_mentor_url(admin_user), {"create": True}, format="json")
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        admin_user.refresh_from_db()
+        assert admin_user.is_superuser
+
+    def test_suspended_user_stays_suspended(self, admin_user, founder):
+        founder.is_active = False
+        founder.save()
+        client_for(admin_user).post(user_mentor_url(founder), {"create": True}, format="json")
+        founder.refresh_from_db()
+        assert founder.role == "mentor" and founder.is_active is False
+
+    def test_remove_mentor_role_keeps_profile_and_history(self, admin_user, founder, mentor):
+        thread_id = open_thread(founder, mentor)
+        client_for(founder).post(f"{THREADS}{thread_id}/messages/", {"content": "Hi"}, format="json")
+        resp = client_for(admin_user).delete(user_mentor_url(mentor.user))
+        assert resp.status_code == status.HTTP_200_OK
+        assert resp.data["role"] == "user" and resp.data["mentor_id"] is None
+        mentor.refresh_from_db()
+        assert mentor.user_id is None
+        assert DirectMessage.objects.filter(thread_id=thread_id).count() == 1
+
+    def test_remove_role_from_non_mentor_fails(self, admin_user, founder):
+        resp = client_for(admin_user).delete(user_mentor_url(founder))
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_users_list_shows_mentor_link(self, admin_user, mentor):
+        listing = client_for(admin_user).get("/api/v1/admin/users/")
+        row = next(u for u in listing.data["users"] if u["email"] == mentor.user.email)
+        assert row["role"] == "mentor" and row["mentor_id"] == str(mentor.id)
+
+    def test_changing_role_via_patch_unlinks_mentor(self, admin_user, mentor):
+        resp = client_for(admin_user).patch(
+            f"/api/v1/admin/users/{mentor.user.id}/", {"role": "user"}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK
+        mentor.refresh_from_db()
+        assert mentor.user_id is None
+
+    def test_only_admins_can_assign(self, founder, other_founder):
+        resp = client_for(founder).post(user_mentor_url(other_founder), {"create": True}, format="json")
+        assert resp.status_code == status.HTTP_403_FORBIDDEN

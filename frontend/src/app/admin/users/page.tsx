@@ -25,7 +25,8 @@ import {
   Ban,
   Plus,
   SlidersHorizontal,
-  RotateCcw as ResetIcon
+  RotateCcw as ResetIcon,
+  GraduationCap
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -57,7 +58,8 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog"
-import { adminApi, type AdminUser, type UserRole } from "@/lib/api"
+import { adminApi, type AdminUser, type AdminMentor, type UserRole } from "@/lib/api"
+import { apiErrorMessage } from "@/lib/api/messaging"
 import { useAuth } from "@/components/auth-provider"
 import { toast } from "sonner"
 
@@ -271,6 +273,9 @@ export default function UserManagementPage() {
                 role: newRole,
                 is_staff: newRole === "admin" || newRole === "super_admin",
                 is_superuser: newRole === "super_admin",
+                // Changing role here ends any mentor link on the server.
+                mentor_id: null,
+                mentor_name: "",
               }
             : u
         )
@@ -278,6 +283,7 @@ export default function UserManagementPage() {
 
       const roleLabels: Record<UserRole, string> = {
         user: "Founder (User)",
+        mentor: "Mentor",
         admin: "Staff Admin",
         super_admin: "Super Admin",
       }
@@ -285,6 +291,68 @@ export default function UserManagementPage() {
       toast.success(`Role for ${user.name} changed to ${roleLabels[newRole]}`)
     } catch (error: any) {
       toast.error(error.message || "Could not update user role")
+    }
+  }
+
+  // Mentor assignment
+  const [mentorUser, setMentorUser] = useState<AdminUser | null>(null)
+  const [mentorProfiles, setMentorProfiles] = useState<AdminMentor[]>([])
+  const [mentorChoice, setMentorChoice] = useState<string>("new")
+  const [mentorBusy, setMentorBusy] = useState(false)
+
+  const openMentorDialog = async (user: AdminUser) => {
+    setMentorUser(user)
+    setMentorChoice("new")
+    setMentorProfiles([])
+    try {
+      const res = await adminApi.getMentors()
+      // Only profiles that don't have a login yet can be taken over.
+      setMentorProfiles(res.mentors.filter((m) => !m.has_account))
+    } catch {
+      toast.error("Could not load the mentor directory. You can still create a new profile.")
+    }
+  }
+
+  const handleAssignMentor = async () => {
+    if (!mentorUser) return
+    setMentorBusy(true)
+    try {
+      const res = await adminApi.assignUserMentor(
+        mentorUser.id,
+        mentorChoice === "new" ? { create: true } : { mentor_id: mentorChoice },
+      )
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.id === mentorUser.id
+            ? { ...u, role: "mentor", mentor_id: res.mentor_id, mentor_name: res.mentor_name }
+            : u,
+        ),
+      )
+      toast.success(`${mentorUser.name} is now a mentor and will see the Mentor Portal when they sign in.`)
+      setMentorUser(null)
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Could not make this user a mentor."))
+    } finally {
+      setMentorBusy(false)
+    }
+  }
+
+  const handleRemoveMentor = async (user: AdminUser) => {
+    if (
+      !confirm(
+        `Remove ${user.name}'s mentor role? They return to a founder account. Their mentor profile stays in the directory and conversation history is kept.`,
+      )
+    ) {
+      return
+    }
+    try {
+      await adminApi.removeUserMentor(user.id)
+      setUsers((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, role: "user", mentor_id: null, mentor_name: "" } : u)),
+      )
+      toast.success(`${user.name} is no longer a mentor.`)
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "Could not remove the mentor role."))
     }
   }
 
@@ -353,6 +421,7 @@ export default function UserManagementPage() {
     if (statusFilter === "admins") return u.role === "admin"
     if (statusFilter === "super_admins") return u.role === "super_admin" || u.is_superuser
     if (statusFilter === "founders") return u.role === "user" && !u.is_staff && !u.is_superuser
+    if (statusFilter === "mentors") return u.role === "mentor"
     return true
   })
 
@@ -417,6 +486,7 @@ export default function UserManagementPage() {
           {[
             { id: "all", label: "All Users" },
             { id: "founders", label: "Founders" },
+            { id: "mentors", label: "Mentors" },
             { id: "admins", label: "Admins" },
             { id: "super_admins", label: "Super Admins" },
             { id: "active", label: "Active" },
@@ -501,6 +571,13 @@ export default function UserManagementPage() {
                       {isUserSuper ? (
                         <span className="text-[11px] font-bold text-violet-600 dark:text-violet-400 bg-violet-500/10 px-2.5 py-1 rounded-full border border-violet-500/20 flex items-center gap-1 w-max">
                           <ShieldCheck className="w-3 h-3 text-violet-500" /> Super Admin
+                        </span>
+                      ) : user.role === "mentor" ? (
+                        <span
+                          className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/20 flex items-center gap-1 w-max"
+                          title={user.mentor_name ? `Mentor profile: ${user.mentor_name}` : undefined}
+                        >
+                          <GraduationCap className="w-3 h-3" /> Mentor
                         </span>
                       ) : isUserAdmin ? (
                         <span className="text-[11px] font-bold text-primary bg-primary/10 px-2.5 py-1 rounded-full border border-primary/20 flex items-center gap-1 w-max">
@@ -639,6 +716,25 @@ export default function UserManagementPage() {
                               <Shield className="w-4 h-4 mr-2 text-primary" /> Set as Admin
                             </DropdownMenuItem>
 
+                            {user.role === "mentor" ? (
+                              <DropdownMenuItem
+                                onClick={() => handleRemoveMentor(user)}
+                                className="rounded-xl cursor-pointer text-amber-600"
+                              >
+                                <GraduationCap className="w-4 h-4 mr-2" /> Remove Mentor Role
+                              </DropdownMenuItem>
+                            ) : (
+                              !isUserSuper &&
+                              !isUserAdmin && (
+                                <DropdownMenuItem
+                                  onClick={() => openMentorDialog(user)}
+                                  className="rounded-xl cursor-pointer"
+                                >
+                                  <GraduationCap className="w-4 h-4 mr-2 text-primary" /> Make Mentor
+                                </DropdownMenuItem>
+                              )
+                            )}
+
                             {isCurrentSuper && (
                               <DropdownMenuItem 
                                 onClick={() => handleRoleChange(user, "super_admin")}
@@ -775,6 +871,61 @@ export default function UserManagementPage() {
       </Dialog>
 
       {/* View User Details Dialog */}
+      {/* Make a user a mentor */}
+      <Dialog open={Boolean(mentorUser)} onOpenChange={(open) => !open && setMentorUser(null)}>
+        {mentorUser && (
+          <DialogContent className="rounded-3xl max-w-md">
+            <DialogHeader>
+              <DialogTitle className="font-heading text-xl flex items-center gap-2">
+                <GraduationCap className="w-5 h-5 text-primary" /> Make {mentorUser.name} a mentor
+              </DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground">
+                They keep this account and sign in as usual, but land in the Mentor Portal instead of
+                the founder dashboard. Founders can then chat with them.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-2 max-h-72 overflow-y-auto" role="radiogroup" aria-label="Mentor profile">
+              {[
+                { id: "new", title: "Create a new mentor profile", subtitle: "Starts from their name and email. They can complete it in the portal." },
+                ...mentorProfiles.map((m) => ({
+                  id: String(m.id),
+                  title: m.name,
+                  subtitle: [m.title, m.company].filter(Boolean).join(" • ") || "Existing profile without a login",
+                })),
+              ].map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={mentorChoice === option.id}
+                  onClick={() => setMentorChoice(option.id)}
+                  className={`w-full text-left p-3 rounded-2xl border transition-colors ${
+                    mentorChoice === option.id
+                      ? "border-primary bg-primary/10"
+                      : "border-border/60 hover:border-primary/40"
+                  }`}
+                >
+                  <p className="text-sm font-bold">{option.title}</p>
+                  <p className="text-xs text-muted-foreground">{option.subtitle}</p>
+                </button>
+              ))}
+              {mentorProfiles.length === 0 && (
+                <p className="text-xs text-muted-foreground px-1">
+                  No existing profiles are waiting for a login.
+                </p>
+              )}
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button onClick={handleAssignMentor} disabled={mentorBusy} className="rounded-2xl w-full">
+                {mentorBusy ? "Assigning..." : "Make mentor"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+
       <Dialog open={viewDialogOpen} onOpenChange={setViewDialogOpen}>
         {selectedUser && (
           <DialogContent className="rounded-3xl max-w-lg">
@@ -806,6 +957,8 @@ export default function UserManagementPage() {
                   <p className="font-semibold capitalize">
                     {selectedUser.role === "super_admin" || selectedUser.is_superuser
                       ? "Super Admin"
+                      : selectedUser.role === "mentor"
+                      ? `Mentor${selectedUser.mentor_name ? ` (${selectedUser.mentor_name})` : ""}`
                       : selectedUser.role === "admin" || selectedUser.is_staff
                       ? "Admin (Staff)"
                       : "User (Founder)"}

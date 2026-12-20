@@ -71,7 +71,7 @@ export interface AdminVenturesResponse {
   processing_count: number;
 }
 
-export type UserRole = "user" | "admin" | "super_admin";
+export type UserRole = "user" | "mentor" | "admin" | "super_admin";
 
 export interface AdminUser {
   id: string;
@@ -89,6 +89,9 @@ export interface AdminUser {
   tokens_used?: number;
   token_limit?: number;
   ai_access_blocked?: boolean;
+  /** Mentor profile this user is linked to, if they are a mentor. */
+  mentor_id?: string | null;
+  mentor_name?: string;
 }
 
 export interface AdminUsersResponse {
@@ -223,6 +226,24 @@ export const adminApi = {
     is_staff?: boolean;
   }): Promise<AdminUser> => {
     return apiClient.post<AdminUser>("/api/v1/admin/users/", data);
+  },
+
+  /**
+   * Make a user a mentor: take over an existing profile (`mentor_id`) or
+   * create a new one from their details (`create`).
+   */
+  assignUserMentor: (
+    id: string | number,
+    data: { mentor_id?: string | number; create?: boolean },
+  ): Promise<{ id: string; role: UserRole; mentor_id: string | null; mentor_name: string }> => {
+    return apiClient.post(`/api/v1/admin/users/${id}/mentor/`, data);
+  },
+
+  /** Remove a user's mentor role. The profile and its history are kept. */
+  removeUserMentor: (
+    id: string | number,
+  ): Promise<{ id: string; role: UserRole; mentor_id: string | null; mentor_name: string }> => {
+    return apiClient.delete(`/api/v1/admin/users/${id}/mentor/`);
   },
 
   updateUser: (
